@@ -16,18 +16,21 @@ path = "uniffi-bindgen.rs"
 uniffi = { version = "0.28", features = ["cli"] }
 
 # Typst-Kern
-typst = "0.13"
+typst = "0.15.1"
 # Gleiche comemo-Version wie typst selbst: nur so trifft evict() denselben
 # prozessglobalen Memoisierungs-Cache, den typst::compile befuellt.
-comemo = "0.4"
-typst-pdf = "0.13"
-typst-svg = "0.13"
-typst-syntax = "0.13"
+comemo = "0.5.1"
+typst-pdf = "0.15.1"
+typst-svg = "0.15.1"
+typst-syntax = "0.15.1"
+# Seit Typst 0.14 liegt PagedDocument nur noch in typst-layout
+# (typst reexportiert es nicht mehr unter typst::layout).
+typst-layout = "0.15.1"
 
 # Eingebettete Standard-Schriften (Libertinus Serif, New Computer Modern,
 # New Computer Modern Math, DejaVu Sans Mono). Stellt sicher, dass
 # Standard-Text, Math-Modus und SVG-Export immer eine Schrift finden.
-typst-assets = { version = "0.13", features = ["fonts"], optional = true }
+typst-assets = { version = "0.15.1", features = ["fonts"], optional = true }
 
 # Unterstuetzende Bibliotheken
 time = { version = "0.3", features = ["formatting"] }

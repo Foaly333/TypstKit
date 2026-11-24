@@ -12,9 +12,9 @@
 
 use serde_json::{json, Value as Json};
 use typst::foundations::{Label, Selector, Value};
-use typst::introspection::MetadataElem;
-use typst::layout::PagedDocument;
+use typst::introspection::{Introspector, MetadataElem};
 use typst::utils::PicoStr;
+use typst_layout::PagedDocument;
 
 /// Label, unter dem der Flag-Kontrakt Meldungen ablegt.
 const MO_LABEL: &str = "mo-element";
@@ -22,10 +22,15 @@ const MO_LABEL: &str = "mo-element";
 /// Sammelt alle `<mo-element>`-Meldungen des Dokuments und serialisiert sie
 /// als JSON-Array (Flag-Kontrakt v1).
 pub fn extrahiere_ausgaben(document: &PagedDocument) -> String {
-    let selector = Selector::Label(Label::new(PicoStr::intern(MO_LABEL)));
     let mut objekte: Vec<Json> = Vec::new();
+    // Label::new liefert seit Typst 0.14 ein Option (leere Namen sind ungueltig).
+    let Some(label) = Label::new(PicoStr::intern(MO_LABEL)) else {
+        return "[]".to_string();
+    };
+    let selector = Selector::Label(label);
+    let introspector = document.introspector();
 
-    for elem in document.introspector.query(&selector) {
+    for elem in introspector.query(&selector) {
         // Nur metadata-Elemente sind Teil des Kontrakts.
         let Some(meta) = elem.to_packed::<MetadataElem>() else {
             continue;
@@ -33,7 +38,10 @@ pub fn extrahiere_ausgaben(document: &PagedDocument) -> String {
         let Some(location) = elem.location() else {
             continue;
         };
-        let pos = document.introspector.position(location);
+        // PagedIntrospector::position liefert seit Typst 0.15 ein Option.
+        let Some(pos) = introspector.position(location) else {
+            continue;
+        };
 
         // Gemeldetes Dictionary (typ: …, daten: …) nach JSON abbilden.
         let wert = value_zu_json(&meta.value);

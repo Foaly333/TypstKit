@@ -8,10 +8,10 @@ use std::collections::HashMap;
 use typst::diag::{FileError, FileResult};
 use typst::foundations::{Bytes, Dict};
 use typst::syntax::package::{PackageSpec, PackageVersion};
-use typst::syntax::{FileId, Source, VirtualPath};
+use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
-use typst::Library;
+use typst::{Library, LibraryExt};
 
 use crate::fonts;
 
@@ -104,7 +104,11 @@ impl TypstWorld {
 
         // Hauptquelle mit definiertem Pfad statt Source::detached,
         // damit relative Imports korrekt aufgeloest werden
-        let main_id = FileId::new(None, VirtualPath::new("/main.typ"));
+        let main_id = RootedPath::new(
+            VirtualRoot::Project,
+            VirtualPath::new("/main.typ").expect("konstanter, gueltiger Pfad"),
+        )
+        .intern();
         let source = Source::new(main_id, source_text);
 
         // Package-Dateien in HashMaps einsortieren
@@ -115,8 +119,12 @@ impl TypstWorld {
             // Lokale Import-Dateien (namespace "__local__"):
             // Ohne PackageSpec registrieren, damit #import "file.typ" funktioniert
             if pf.namespace == "__local__" {
-                let vpath = VirtualPath::new(&pf.path);
-                let file_id = FileId::new(None, vpath);
+                // Ungueltige Pfade (Backslash, Ausbruch per "..") werden
+                // seit Typst 0.15 abgelehnt und hier still uebersprungen.
+                let Ok(vpath) = VirtualPath::new(&pf.path) else {
+                    continue;
+                };
+                let file_id = RootedPath::new(VirtualRoot::Project, vpath).intern();
 
                 if pf.path.ends_with(".typ") {
                     let content = String::from_utf8_lossy(&pf.content).into_owned();
@@ -136,8 +144,10 @@ impl TypstWorld {
                 name: pf.name.into(),
                 version,
             };
-            let vpath = VirtualPath::new(&pf.path);
-            let file_id = FileId::new(Some(spec), vpath);
+            let Ok(vpath) = VirtualPath::new(&pf.path) else {
+                continue;
+            };
+            let file_id = RootedPath::new(VirtualRoot::Package(spec), vpath).intern();
 
             if pf.path.ends_with(".typ") {
                 // Typst-Quelldateien als Source parsen
@@ -194,15 +204,15 @@ impl typst::World for TypstWorld {
         } else if let Some(src) = self.package_sources.get(&id) {
             Ok(src.clone())
         } else {
-            Err(FileError::NotFound(id.vpath().as_rootless_path().into()))
+            Err(FileError::NotFound(id.vpath().get_without_slash().into()))
         }
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
         // Virtuelle Bilddateien (keine Package-Zuordnung) anhand des Pfads aufloesen
-        if id.package().is_none() {
-            let rootless = id.vpath().as_rootless_path().to_string_lossy().into_owned();
-            if let Some(bytes) = self.virtual_files.get(&rootless) {
+        if matches!(id.root(), VirtualRoot::Project) {
+            let rootless = id.vpath().get_without_slash();
+            if let Some(bytes) = self.virtual_files.get(rootless) {
                 return Ok(bytes.clone());
             }
         }
@@ -210,9 +220,9 @@ impl typst::World for TypstWorld {
             Ok(bytes.clone())
         } else if let Some(src) = self.package_sources.get(&id) {
             // Typst-Quelldateien koennen auch als rohe Bytes angefragt werden
-            Ok(Bytes::new(src.text().as_bytes().to_vec()))
+            Ok(Bytes::from_string(src.clone()))
         } else {
-            Err(FileError::NotFound(id.vpath().as_rootless_path().into()))
+            Err(FileError::NotFound(id.vpath().get_without_slash().into()))
         }
     }
 
@@ -220,12 +230,19 @@ impl typst::World for TypstWorld {
         self.fonts.get(index).cloned()
     }
 
-    fn today(&self, offset: Option<i64>) -> Option<typst::foundations::Datetime> {
+    fn today(
+        &self,
+        offset: Option<typst::foundations::Duration>,
+    ) -> Option<typst::foundations::Datetime> {
         let now = time::OffsetDateTime::now_utc();
+        // Seit Typst 0.15 kommt der Versatz als Duration (vorher ganze Stunden).
+        // Ohne Versatz bleibt es wie bisher bei UTC.
         let adjusted = match offset {
             None => now,
-            Some(hours) => {
-                let utc_offset = time::UtcOffset::from_hms(hours as i8, 0, 0).ok()?;
+            Some(versatz) => {
+                let sekunden = time::Duration::from(versatz).whole_seconds();
+                let utc_offset =
+                    time::UtcOffset::from_whole_seconds(i32::try_from(sekunden).ok()?).ok()?;
                 now.to_offset(utc_offset)
             }
         };

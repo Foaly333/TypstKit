@@ -3,6 +3,7 @@
 //! Bildet Typst-Compiler-Diagnosen auf UniFFI-kompatible Typen ab,
 //! die in Swift als Error-Typ verwendet werden koennen.
 
+use typst::WorldExt;
 use uniffi;
 
 /// Einzelne Compiler-Diagnose (Fehler oder Warnung).
@@ -59,14 +60,15 @@ impl TypstCompilationError {
         let diagnostics: Vec<SourceDiagnostic> = errors
             .iter()
             .map(|diag| {
+                // Seit Typst 0.15 ist diag.span ein DiagSpan; den Byte-Bereich
+                // liefert WorldExt::range, Zeile/Spalte die Lines der Quelle.
                 let (line, column) = diag
                     .span
                     .id()
                     .and_then(|id| {
+                        let range = world.range(diag.span)?;
                         let source = world.source(id).ok()?;
-                        let range = source.range(diag.span)?;
-                        let line = source.byte_to_line(range.start)?;
-                        let column = source.byte_to_column(range.start)?;
+                        let (line, column) = source.lines().byte_to_line_column(range.start)?;
                         Some((line as u32 + 1, column as u32 + 1))
                     })
                     .unwrap_or((0, 0));

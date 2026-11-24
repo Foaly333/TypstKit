@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use diagnostics::TypstCompilationError;
 use typst::foundations::{Dict, Value};
-use typst::layout::PagedDocument;
+use typst_layout::PagedDocument;
 use world::{ImageFile, PackageFile, TypstWorld};
 
 /// Begrenzt den prozessglobalen comemo-Memoisierungs-Cache von Typst.
@@ -96,10 +96,11 @@ fn compile_to_svg(
 
     let result = match warned.output {
         Ok(document) => {
+            let options = typst_svg::SvgOptions::default();
             let svgs: Vec<String> = document
-                .pages
+                .pages()
                 .iter()
-                .map(|page| typst_svg::svg(page))
+                .map(|page| typst_svg::svg(page, &options))
                 .collect();
             Ok(svgs)
         }
@@ -240,6 +241,69 @@ mod tests {
         assert_eq!(arr[0]["daten"]["n"], 7);
         assert_eq!(arr[0]["seite"], 0);
         assert!(arr[0]["x_pt"].is_number() && arr[0]["y_pt"].is_number());
+    }
+
+    #[test]
+    fn test_diagnose_hat_zeile_und_spalte() {
+        // Typst 0.15: Spans sind DiagSpans; Zeile/Spalte muessen weiter stimmen.
+        let source = "Hallo\n  #nichtvorhanden()".to_string();
+        let err = compile_to_pdf(source, vec![], vec![], vec![])
+            .expect_err("unbekannte Funktion muss fehlschlagen");
+        let d = &err.diagnostics()[0];
+        assert_eq!(d.severity, "error");
+        assert_eq!((d.line, d.column), (2, 4));
+    }
+
+    #[test]
+    fn test_paket_und_lokale_datei_werden_aufgeloest() {
+        let paket = PackageFile {
+            namespace: "local".into(),
+            name: "probe".into(),
+            version: "0.1.0".into(),
+            path: "lib.typ".into(),
+            content: b"#let wert = 42".to_vec(),
+        };
+        let manifest = PackageFile {
+            namespace: "local".into(),
+            name: "probe".into(),
+            version: "0.1.0".into(),
+            path: "typst.toml".into(),
+            content: b"[package]\nname = \"probe\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n"
+                .to_vec(),
+        };
+        let lokal = PackageFile {
+            namespace: "__local__".into(),
+            name: String::new(),
+            version: String::new(),
+            path: "hilfe.typ".into(),
+            content: b"#let gruss = [Hallo]".to_vec(),
+        };
+        let source = concat!(
+            "#import \"@local/probe:0.1.0\": wert\n",
+            "#import \"hilfe.typ\": gruss\n",
+            "#wert #gruss",
+        )
+        .to_string();
+        let result = compile_to_pdf(source, vec![], vec![manifest, paket, lokal], vec![]);
+        assert!(result.is_ok(), "{:?}", result.err().map(|e| e.summary().to_string()));
+    }
+
+    #[test]
+    fn test_virtuelle_datei_wird_gelesen() {
+        let datei = ImageFile {
+            path: "daten/wert.txt".into(),
+            content: b"inhalt".to_vec(),
+        };
+        let source = "#read(\"daten/wert.txt\")".to_string();
+        let result = compile_to_pdf(source, vec![], vec![], vec![datei]);
+        assert!(result.is_ok(), "{:?}", result.err().map(|e| e.summary().to_string()));
+    }
+
+    #[test]
+    fn test_heute_mit_und_ohne_versatz() {
+        let source = "#datetime.today().year() #datetime.today(offset: 2).year()".to_string();
+        let result = compile_to_pdf(source, vec![], vec![], vec![]);
+        assert!(result.is_ok(), "{:?}", result.err().map(|e| e.summary().to_string()));
     }
 
     #[test]
