@@ -15,6 +15,22 @@ Kein Server-Roundtrip, kein WebView: Typst-Quelltext wird direkt auf dem Gerät 
 - **Eingebettete Standardschriften** (Libertinus Serif, New Computer Modern/NCM Math, DejaVu Sans Mono) — Math-Modus und SVG-Export funktionieren ohne jede Font-Konfiguration
 - **Dependency Injection** an allen relevanten Stellen, damit sich das Paket ohne Änderungen am Kern in unterschiedliche Apps einbetten lässt
 
+## Typst-Version
+
+| TypstKit | Typst-Engine (Rust-Crates) |
+|---|---|
+| ab 0.7.0 | **0.15.1** — dieselbe Version wie die Typst-CLI 0.15.1 |
+| 0.1.0 – 0.6.2 | 0.13 |
+
+Beim Wechsel 0.13 → 0.15 sind u. a. entfallen: `path` (→ `curve`), `pattern` (→ `tiling`),
+`pdf.embed` (→ `pdf.attach`) und die Funktionen `json.decode`, `yaml.decode`, `toml.decode`,
+`csv.decode`, `cbor.decode`, `xml.decode`, `image.decode` (stattdessen `bytes` an die
+Hauptfunktion geben). Dateipfade dürfen keine Backslashes mehr enthalten; Paket- und
+Bilddateien mit solchen Pfaden (oder mit `..`, das aus der Wurzel führt) übergeht die Engine.
+PDFs werden standardmäßig getaggt (`PdfOptions::default()`, wie die CLI); die
+Swift-Schnittstelle ist unverändert. Vollständige Liste: Typst-Changelogs
+[0.14.0](https://typst.app/docs/changelog/0.14.0/) und [0.15.0](https://typst.app/docs/changelog/0.15.0/).
+
 ## Produkte
 
 | Produkt | Inhalt | Plattformen |
@@ -39,6 +55,9 @@ Das mitgelieferte `Binaries/TypstNative.xcframework` enthält standardmäßig nu
 cd TypstKit/rust
 ./build-xcframework.sh
 ```
+
+Auf einem ausgelasteten Rechner schonend bauen: `CARGO_BUILD_JOBS=4 nice -n 10 ./build-xcframework.sh`
+(Release-Build mit `lto = "fat"`, je Ziel einige Minuten).
 
 Das Script baut alle Targets (iOS, Simulator, macOS arm64+x86_64), regeneriert die Swift-Bindings nach `Sources/TypstNativeBindings/` und den Header nach `Sources/TypstNativeFFI/include/`. Manuelle Nacharbeit ist nicht nötig (`Sendable+Bindings.swift` bleibt erhalten).
 
