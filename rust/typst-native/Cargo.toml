@@ -45,7 +45,9 @@ embed-fonts = ["dep:typst-assets"]
 [profile.release]
 opt-level = "z"           # Groessenoptimierung
 lto = "fat"               # Maximale Link-Time-Optimierung
-strip = true              # Debug-Symbole entfernen
+debug = "line-tables-only" # Funktionsnamen und Zeilen fuer die dSYM
+split-debuginfo = "unpacked" # Debug-Infos bleiben in den Objektdateien, dsymutil sammelt sie ein
+strip = false             # build-xcframework.sh strippt selbst, NACHDEM die dSYM erzeugt ist
 codegen-units = 1         # Bessere Optimierung
 panic = "abort"           # Kein Unwinding-Overhead (~2-4% kleiner)
 overflow-checks = false   # Kein Overflow-Check in Release

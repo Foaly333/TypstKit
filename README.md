@@ -31,6 +31,14 @@ PDFs werden standardmäßig getaggt (`PdfOptions::default()`, wie die CLI); die
 Swift-Schnittstelle ist unverändert. Vollständige Liste: Typst-Changelogs
 [0.14.0](https://typst.app/docs/changelog/0.14.0/) und [0.15.0](https://typst.app/docs/changelog/0.15.0/).
 
+## Symboldatei (dSYM), ab 0.7.1
+
+Das Slice für iPhone und iPad (`ios-arm64`) enthält die Symboldatei
+`TypstNative.framework.dSYM`. Xcode übernimmt sie beim Archivieren, damit Absturzberichte
+Funktionen und Zeilen der Rust-Bibliothek nennen. Die ausgelieferte Bibliothek bleibt
+gestrippt und praktisch gleich groß. Simulator und macOS haben keine Symboldatei, weil jede
+das Repository um rund 56 MB vergrößert.
+
 ## Produkte
 
 | Produkt | Inhalt | Plattformen |
@@ -60,6 +68,9 @@ Auf einem ausgelasteten Rechner schonend bauen: `CARGO_BUILD_JOBS=4 nice -n 10 .
 (Release-Build mit `lto = "fat"`, je Ziel einige Minuten).
 
 Das Script baut alle Targets (iOS, Simulator, macOS arm64+x86_64), regeneriert die Swift-Bindings nach `Sources/TypstNativeBindings/` und den Header nach `Sources/TypstNativeFFI/include/`. Manuelle Nacharbeit ist nicht nötig (`Sendable+Bindings.swift` bleibt erhalten).
+
+Die Symboldatei gehört nur zu genau der Bibliothek, mit der sie entstanden ist (gleiche UUID;
+das Script prüft das). Beide deshalb immer zusammen committen.
 
 ### Paket einbinden
 

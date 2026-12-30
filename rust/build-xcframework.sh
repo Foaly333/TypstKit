@@ -11,6 +11,7 @@ set -euo pipefail
 #
 # Ausgaben (relativ zum TypstKit-Paket):
 #   Binaries/TypstNative.xcframework          — ios-arm64, ios-arm64-simulator, macos (universal)
+#                                               ios-arm64 zusaetzlich mit dSYM (Absturzberichte)
 #   Sources/TypstNativeBindings/TypstNative.swift — generierte Swift-Bindings
 #   Sources/TypstNativeFFI/include/TypstNativeFFI.h — generierter C-Header
 #
@@ -142,6 +143,37 @@ PLIST
     echo "</plist>" >> "$PLIST_PATH"
 }
 
+# Entfernt Debug- und lokale Symbole; die exportierten (uniffi) bleiben.
+strip_binary() {
+    strip -x "$1"
+}
+
+# dSYM aus der noch ungestrippten Bibliothek erzeugen. Die Kopie heisst wie das
+# Framework-Binary, damit auch die DWARF-Datei im dSYM diesen Namen traegt.
+create_dsym() {
+    local DYLIB_PATH="$1"
+    local DSYM_PATH="$2"
+    local WORK_DIR
+    WORK_DIR="$(mktemp -d)"
+
+    cp "$DYLIB_PATH" "$WORK_DIR/$FRAMEWORK_NAME"
+    dsymutil "$WORK_DIR/$FRAMEWORK_NAME" -o "$DSYM_PATH"
+    # Nur fuer nachtraegliches Relinken noetig, spart rund 14 MB
+    rm -rf "$DSYM_PATH/Contents/Resources/Relocations" "$WORK_DIR"
+}
+
+# Bricht ab, wenn Binary und dSYM nicht zusammengehoeren.
+check_dsym_uuid() {
+    local BINARY_UUID DSYM_UUID
+    BINARY_UUID="$(dwarfdump --uuid "$1" | awk '{print $2}')"
+    DSYM_UUID="$(dwarfdump --uuid "$2" | awk '{print $2}')"
+    if [ -z "$BINARY_UUID" ] || [ "$BINARY_UUID" != "$DSYM_UUID" ]; then
+        echo "FEHLER: UUID von Binary ($BINARY_UUID) und dSYM ($DSYM_UUID) verschieden."
+        exit 1
+    fi
+    echo "   UUID: $BINARY_UUID"
+}
+
 # Flaches Framework (iOS/Simulator)
 create_ios_framework() {
     local ARCH_DIR="$1"
@@ -150,6 +182,7 @@ create_ios_framework() {
 
     mkdir -p "$FW_DIR/Headers" "$FW_DIR/Modules"
     cp "$DYLIB_PATH" "$FW_DIR/$FRAMEWORK_NAME"
+    strip_binary "$FW_DIR/$FRAMEWORK_NAME"
     cp "$HEADERS_DIR"/*.h "$FW_DIR/Headers/"
     cp "$HEADERS_DIR/module.modulemap" "$FW_DIR/Modules/"
     write_info_plist "$FW_DIR/Info.plist" "ios"
@@ -166,6 +199,7 @@ create_macos_framework() {
 
     mkdir -p "$V_DIR/Headers" "$V_DIR/Modules" "$V_DIR/Resources"
     cp "$DYLIB_PATH" "$V_DIR/$FRAMEWORK_NAME"
+    strip_binary "$V_DIR/$FRAMEWORK_NAME"
     cp "$HEADERS_DIR"/*.h "$V_DIR/Headers/"
     cp "$HEADERS_DIR/module.modulemap" "$V_DIR/Modules/"
     write_info_plist "$V_DIR/Resources/Info.plist" "macos"
@@ -201,6 +235,14 @@ create_ios_framework "ios-arm64" "$DEVICE_DYLIB"
 create_ios_framework "ios-arm64-simulator" "$SIM_DYLIB"
 create_macos_framework "macos-universal" "$MAC_UNIVERSAL_DYLIB"
 
+# dSYM nur fuer das Geraete-Slice: Nur dort entstehen Absturzberichte ueber
+# TestFlight/App Store, und jede weitere dSYM wuerde das Repo um rund 56 MB
+# vergroessern.
+echo "==> Erzeuge dSYM (ios-arm64)..."
+DEVICE_DSYM="$STAGING_DIR/ios-arm64/$FRAMEWORK_NAME.framework.dSYM"
+create_dsym "$DEVICE_DYLIB" "$DEVICE_DSYM"
+check_dsym_uuid "$STAGING_DIR/ios-arm64/$FRAMEWORK_NAME.framework/$FRAMEWORK_NAME" "$DEVICE_DSYM"
+
 # Altes XCFramework loeschen
 rm -rf "$OUTPUT_DIR"
 
@@ -208,6 +250,7 @@ rm -rf "$OUTPUT_DIR"
 echo "==> Erstelle XCFramework..."
 xcodebuild -create-xcframework \
     -framework "$STAGING_DIR/ios-arm64/$FRAMEWORK_NAME.framework" \
+    -debug-symbols "$DEVICE_DSYM" \
     -framework "$STAGING_DIR/ios-arm64-simulator/$FRAMEWORK_NAME.framework" \
     -framework "$STAGING_DIR/macos-universal/$FRAMEWORK_NAME.framework" \
     -output "$OUTPUT_DIR"
@@ -215,10 +258,11 @@ xcodebuild -create-xcframework \
 # Aufraeumen
 rm -rf "$HEADERS_DIR" "$STAGING_DIR" "$BINDGEN_OUT"
 
-# Groessen anzeigen
-DEVICE_SIZE=$(du -sh "$DEVICE_DYLIB" | cut -f1)
-SIM_SIZE=$(du -sh "$SIM_DYLIB" | cut -f1)
-MAC_SIZE=$(du -sh "$MAC_ARM_DYLIB" | cut -f1)
+# Groessen anzeigen (gestrippte Binaries, wie ausgeliefert)
+DEVICE_SIZE=$(du -shL "$OUTPUT_DIR/ios-arm64/$FRAMEWORK_NAME.framework/$FRAMEWORK_NAME" | cut -f1)
+SIM_SIZE=$(du -shL "$OUTPUT_DIR/ios-arm64-simulator/$FRAMEWORK_NAME.framework/$FRAMEWORK_NAME" | cut -f1)
+MAC_SIZE=$(du -shL "$OUTPUT_DIR/macos-arm64_x86_64/$FRAMEWORK_NAME.framework/$FRAMEWORK_NAME" | cut -f1)
+DSYM_SIZE=$(du -sh "$OUTPUT_DIR/ios-arm64/dSYMs" | cut -f1)
 
 echo ""
 echo "============================================="
@@ -231,7 +275,8 @@ echo ""
 echo " Bibliotheks-Groessen:"
 echo "   iOS Device (arm64):    $DEVICE_SIZE"
 echo "   iOS Simulator (arm64): $SIM_SIZE"
-echo "   macOS (arm64):         $MAC_SIZE"
+echo "   macOS (universal):     $MAC_SIZE"
+echo "   dSYM iOS Device:       $DSYM_SIZE"
 echo ""
 echo " Naechste Schritte:"
 echo " 1. Konsumierende Projekte: Clean Build (Cmd+Shift+K, dann Cmd+B)"
